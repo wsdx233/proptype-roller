@@ -180,6 +180,10 @@ function installRichEditKeys(input, options = {}) {
       if (handled) return;
     }
 
+    if (key.name === 'return') {
+      return;
+    }
+
     const val = this.value || '';
     let cursor = this._cursorIndex !== undefined ? this._cursorIndex : val.length;
     cursor = Math.max(0, Math.min(val.length, cursor));
@@ -301,7 +305,7 @@ function installRichEditKeys(input, options = {}) {
     }
 
     // 7. Enter (Insert newline in multiline mode)
-    if (multiline && (key.name === 'enter' || ch === '\n' || ch === '\r')) {
+    if (multiline && (key.name === 'enter' || ch === '\n')) {
       updateVal(val.slice(0, this._cursorIndex) + '\n' + val.slice(this._cursorIndex), this._cursorIndex + 1);
       return;
     }
