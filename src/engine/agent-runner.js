@@ -109,6 +109,7 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
 
     const proc = spawn(cmdName, spawnArgs, spawnOpts);
     proc.agentId = i;
+    proc.occupiesSlot = true;
     activeProcesses.push(proc);
 
     let localProgress = 0;
@@ -121,6 +122,14 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
 
     // Immediately update agent state to running when spawned
     onUpdateAgent(i, { status: 'running', startTime: Date.now(), logBlocks });
+
+    const releaseSlot = () => {
+      if (proc.occupiesSlot) {
+        proc.occupiesSlot = false;
+        activeCount--;
+        runNext();
+      }
+    };
 
     const addInfoBlock = (text, status = 'info') => {
       logBlocks.push({ type: 'info', text, status });
