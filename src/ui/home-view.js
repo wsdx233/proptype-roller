@@ -163,7 +163,7 @@ const shortcutsBar = blessed.box({
   height: 1,
   tags: true,
   align: 'right',
-  content: '{white-fg}{bold}Enter{/bold} newline{/}   {white-fg}{bold}ctrl+p{/bold} settings{/}   {white-fg}{bold}ctrl+enter / ctrl+s{/bold} execute{/}',
+  content: '{bold}{#3b78c2-fg}Enter{/} newline   {bold}{#3b78c2-fg}ctrl+p{/} settings   {bold}{#3b78c2-fg}ctrl+enter / ctrl+s{/} execute',
   style: {
     fg: COLORS.muted,
     bg: COLORS.bg
@@ -199,6 +199,7 @@ function layoutHomeView() {
   const inputWidth = clamp(screenWidth - 8, veryNarrow ? 36 : 64, 90);
 
   const inputAreaWidth = Math.max(10, inputWidth - 5);
+  promptInput._areaWidth = inputAreaWidth;
   const inputLines = getWrappedLineCount(promptInput, inputAreaWidth);
   const displayLines = Math.max(2, Math.min(8, inputLines));
   const inputHeight = displayLines + 3;
@@ -226,8 +227,8 @@ function layoutHomeView() {
   shortcutsBar.position.bottom = screenHeight < 16 ? 1 : Math.max(1, screenHeight - inputTop - inputHeight - 2);
   shortcutsBar.setContent(
     veryNarrow
-      ? '{white-fg}{bold}ctrl+p{/bold} settings{/}   {white-fg}{bold}ctrl+s{/bold} execute{/}'
-      : '{white-fg}{bold}Enter{/bold} newline{/}   {white-fg}{bold}ctrl+p{/bold} settings{/}   {white-fg}{bold}ctrl+enter / ctrl+s{/bold} execute{/}'
+      ? '{bold}{#3b78c2-fg}ctrl+p{/} settings   {bold}{#3b78c2-fg}ctrl+s{/} execute'
+      : '{bold}{#3b78c2-fg}Enter{/} newline   {bold}{#3b78c2-fg}ctrl+p{/} settings   {bold}{#3b78c2-fg}ctrl+enter / ctrl+s{/} execute'
   );
 
   updatePlaceholder();
@@ -263,17 +264,176 @@ function updateStatusBar(render = true) {
 let startExecutionCallback = null;
 const basePromptListener = promptInput._listener;
 promptInput._listener = function handlePromptInput(ch, key) {
+  if (!key) key = {};
+
+  // 1. Submit checks
   if (isSubmitKey(key)) {
     if (startExecutionCallback) {
       startExecutionCallback();
     }
     return;
   }
-  if (key && key.ctrl && key.name === 'p') {
+
+  // 2. Settings dialog shortcut
+  if (key.ctrl && key.name === 'p') {
     openCommandPalette(updateStatusBar);
     return;
   }
 
+  // Initialize value safety
+  if (this.value === undefined || this.value === null) {
+    this.value = '';
+  }
+  if (this._cursorIndex === undefined || this._cursorIndex === null) {
+    this._cursorIndex = this.value.length;
+  }
+  this._cursorIndex = Math.max(0, Math.min(this.value.length, this._cursorIndex));
+
+  const val = this.value;
+  const cursor = this._cursorIndex;
+  const strWidth = typeof this.strWidth === 'function' ? this.strWidth.bind(this) : (s) => s.length;
+  const areaWidth = this._areaWidth || 60;
+
+  // 3. Command routes
+  if (key.name === 'left') {
+    if (key.ctrl) {
+      // Ctrl+Left: Word jump left
+      let i = cursor - 1;
+      while (i >= 0 && /\s/.test(val[i])) i--;
+      while (i >= 0 && !/\s/.test(val[i])) {
+        if (i > 0 && /\s/.test(val[i - 1])) break;
+        i--;
+      }
+      this._cursorIndex = Math.max(0, i);
+    } else {
+      // Left: 1 Char left
+      this._cursorIndex = Math.max(0, cursor - 1);
+    }
+    syncInputAfterChange(this);
+    screen.render();
+    return;
+  }
+
+  if (key.name === 'right') {
+    if (key.ctrl) {
+      // Ctrl+Right: Word jump right
+      let i = cursor;
+      while (i < val.length && !/\s/.test(val[i])) i++;
+      while (i < val.length && /\s/.test(val[i])) i++;
+      this._cursorIndex = Math.min(val.length, i);
+    } else {
+      // Right: 1 Char right
+      this._cursorIndex = Math.min(val.length, cursor + 1);
+    }
+    syncInputAfterChange(this);
+    screen.render();
+    return;
+  }
+
+  if (key.name === 'up' || key.name === 'down') {
+    const { getPhysicalLines } = require('./input-utils');
+    const lines = getPhysicalLines(this, areaWidth);
+    let curRow = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].charStart <= cursor) {
+        curRow = i;
+      }
+    }
+    const curLineInfo = lines[curRow] || { text: '', charStart: 0 };
+    const colCharOffset = Math.max(0, cursor - curLineInfo.charStart);
+    const colOffset = strWidth(curLineInfo.text.slice(0, colCharOffset));
+
+    let targetRow = key.name === 'up' ? curRow - 1 : curRow + 1;
+    if (targetRow >= 0 && targetRow < lines.length) {
+      const targetLine = lines[targetRow];
+      let targetColCharOffset = 0;
+      let accWidth = 0;
+      while (targetColCharOffset < targetLine.text.length) {
+        const charW = strWidth(targetLine.text[targetColCharOffset]);
+        if (accWidth + charW > colOffset) break;
+        accWidth += charW;
+        targetColCharOffset++;
+      }
+      this._cursorIndex = targetLine.charStart + targetColCharOffset;
+      syncInputAfterChange(this);
+      screen.render();
+    }
+    return;
+  }
+
+  if (key.name === 'home') {
+    this._cursorIndex = 0;
+    syncInputAfterChange(this);
+    screen.render();
+    return;
+  }
+
+  if (key.name === 'end') {
+    this._cursorIndex = val.length;
+    syncInputAfterChange(this);
+    screen.render();
+    return;
+  }
+
+  if (key.name === 'backspace') {
+    if (cursor > 0) {
+      this.setValue(val.slice(0, cursor - 1) + val.slice(cursor));
+      this._cursorIndex = cursor - 1;
+      layoutHomeView();
+      syncInputAfterChange(this);
+      screen.render();
+    }
+    return;
+  }
+
+  if (key.name === 'delete') {
+    if (cursor < val.length) {
+      this.setValue(val.slice(0, cursor) + val.slice(cursor + 1));
+      layoutHomeView();
+      syncInputAfterChange(this);
+      screen.render();
+    }
+    return;
+  }
+
+  if (key.ctrl && key.name === 'w') {
+    // Ctrl+W: Delete word back
+    if (cursor > 0) {
+      let i = cursor - 1;
+      while (i >= 0 && /\s/.test(val[i])) i--;
+      while (i >= 0 && !/\s/.test(val[i])) i--;
+      const deleteStart = i + 1;
+      this.setValue(val.slice(0, deleteStart) + val.slice(cursor));
+      this._cursorIndex = deleteStart;
+      layoutHomeView();
+      syncInputAfterChange(this);
+      screen.render();
+    }
+    return;
+  }
+
+  // 4. Enter to insert newline
+  if (key.name === 'enter' || ch === '\n' || ch === '\r') {
+    this.setValue(val.slice(0, cursor) + '\n' + val.slice(cursor));
+    this._cursorIndex = cursor + 1;
+    layoutHomeView();
+    syncInputAfterChange(this);
+    screen.render();
+    return;
+  }
+
+  // 5. Printable characters
+  const isPrintable = ch && !key.ctrl && !key.meta && key.name !== 'escape';
+  if (isPrintable) {
+    this.setValue(val.slice(0, cursor) + ch + val.slice(cursor));
+    this._cursorIndex = cursor + ch.length;
+    layoutHomeView();
+    syncInputAfterChange(this);
+    screen.render();
+    return;
+  }
+
+  // Fallback for everything else
   const oldValue = this.value;
   const result = basePromptListener.call(this, ch, key);
   if (oldValue !== this.value) {
@@ -302,6 +462,8 @@ function showHomeView() {
   layoutHomeView();
   screen.render();
   promptInput.focus();
+  promptInput._cursorIndex = (promptInput.value || '').length;
+  syncInputAfterChange(promptInput);
 }
 
 function hideHomeView() {

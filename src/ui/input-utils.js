@@ -7,10 +7,53 @@ function resetInputScroll(input) {
   }
 }
 
-function getVisibleTail(input) {
+function getPhysicalLines(input, width) {
   const value = String(input.value || '');
-  const lines = value.split('\n');
-  return lines[lines.length - 1] || '';
+  const paragraphs = value.split('\n');
+  const lines = [];
+  let charOffset = 0;
+  const strWidth = typeof input.strWidth === 'function' ? input.strWidth.bind(input) : (s) => s.length;
+
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+    const p = paragraphs[pIdx];
+    if (p === '') {
+      lines.push({ text: '', pIndex: pIdx, charStart: charOffset });
+      charOffset += 1;
+      continue;
+    }
+
+    let currentLine = '';
+    let currentWidth = 0;
+    let lineStartIndex = charOffset;
+
+    for (let charIdx = 0; charIdx < p.length; charIdx++) {
+      const char = p[charIdx];
+      const charW = strWidth(char);
+      if (currentWidth + charW > width && currentLine !== '') {
+        lines.push({ text: currentLine, pIndex: pIdx, charStart: lineStartIndex });
+        lineStartIndex += currentLine.length;
+        currentLine = char;
+        currentWidth = charW;
+      } else {
+        currentLine += char;
+        currentWidth += charW;
+      }
+    }
+    if (currentLine !== '') {
+      lines.push({ text: currentLine, pIndex: pIdx, charStart: lineStartIndex });
+    }
+    charOffset += p.length + 1;
+  }
+  return lines;
+}
+
+function sanitizeCursorIndex(input) {
+  if (!input) return;
+  const val = String(input.value || '');
+  if (input._cursorIndex === undefined || input._cursorIndex === null) {
+    input._cursorIndex = val.length;
+  }
+  input._cursorIndex = Math.max(0, Math.min(val.length, input._cursorIndex));
 }
 
 function moveCursorToInputEnd(input, get) {
@@ -19,16 +62,35 @@ function moveCursorToInputEnd(input, get) {
   const lpos = get ? input.lpos : input._getCoords();
   if (!lpos) return;
 
-  const value = String(input.value || '');
-  const lines = value.split('\n');
+  sanitizeCursorIndex(input);
+  const width = input._areaWidth || Math.max(10, (lpos.xl - lpos.xi) - input.iheight);
+  const lines = getPhysicalLines(input, width);
+  const cursorIndex = input._cursorIndex;
+
+  let cursorRow = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].charStart <= cursorIndex) {
+      cursorRow = i;
+    }
+  }
+
+  const currentLineInfo = lines[cursorRow] || { text: '', charStart: 0 };
+  const colCharOffset = Math.max(0, cursorIndex - currentLineInfo.charStart);
+  const strWidth = typeof input.strWidth === 'function' ? input.strWidth.bind(input) : (s) => s.length;
+  const cursorCol = strWidth(currentLineInfo.text.slice(0, colCharOffset));
+
   const visibleHeight = Math.max(1, (lpos.yl - lpos.yi) - input.iheight);
-  const lastLineIndex = lines.length - 1;
+
+  if (cursorRow < (input.childBase || 0)) {
+    input.childBase = cursorRow;
+  } else if (cursorRow >= (input.childBase || 0) + visibleHeight) {
+    input.childBase = cursorRow - visibleHeight + 1;
+  }
   const base = input.childBase || 0;
-  const lineIndex = Math.max(0, Math.min(lastLineIndex - base, visibleHeight - 1));
-  const tail = getVisibleTail(input);
-  const width = typeof input.strWidth === 'function' ? input.strWidth(tail) : tail.length;
-  const cx = lpos.xi + input.ileft + width;
-  const cy = lpos.yi + input.itop + lineIndex;
+  const relativeRow = cursorRow - base;
+
+  const cx = lpos.xi + input.ileft + cursorCol;
+  const cy = lpos.yi + input.itop + relativeRow;
 
   input.screen.program.cup(cy, cx);
 }
@@ -76,18 +138,7 @@ function getWrappedLineCount(input, width) {
   if (Array.isArray(input._clines) && input._clines.length > 0) {
     return input._clines.length;
   }
-  const value = String(input.value || '');
-  if (!value) return 1;
-  const lines = value.split('\n');
-  let totalLines = 0;
-  // blessed textarea standard string width behavior
-  const strWidth = typeof input.strWidth === 'function' ? input.strWidth.bind(input) : (s) => s.length;
-  
-  for (const line of lines) {
-    const lineWidth = strWidth(line);
-    totalLines += Math.max(1, Math.ceil(lineWidth / width));
-  }
-  return Math.max(1, totalLines);
+  return Math.max(1, getPhysicalLines(input, width).length);
 }
 
 module.exports = {
@@ -96,5 +147,7 @@ module.exports = {
   installStableEndCursor,
   moveCursorToInputEnd,
   isSubmitKey,
-  getWrappedLineCount
+  getWrappedLineCount,
+  getPhysicalLines,
+  sanitizeCursorIndex
 };
