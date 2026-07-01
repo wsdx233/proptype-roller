@@ -39,7 +39,7 @@ const leftPanel = blessed.box({
   border: { type: 'line' },
   label: ' Agents ',
   style: {
-    border: { fg: '#333333' },
+    border: { fg: '#3b78c2' },
     bg: '#0d0d0d'
   }
 });
@@ -87,7 +87,7 @@ const centerPanel = blessed.box({
   border: { type: 'line' },
   label: ' Terminal Output ',
   style: {
-    border: { fg: '#333333' },
+    border: { fg: '#3b78c2' },
     bg: '#0d0d0d'
   }
 });
@@ -143,7 +143,7 @@ const rightPanel = blessed.box({
   border: { type: 'line' },
   label: ' Cohort Status ',
   style: {
-    border: { fg: '#333333' },
+    border: { fg: '#3b78c2' },
     bg: '#1a1a1a'
   }
 });
