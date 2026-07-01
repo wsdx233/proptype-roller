@@ -243,16 +243,34 @@ promptInput.on('blur', () => {
   screen.render();
 });
 
+function stripTags(str) {
+  return str.replace(/\{[^}]+\}/g, '');
+}
+
 // Update Status indicators line
 function updateStatusBar(render = true) {
   const width = Math.max(30, Number(inputWrapper.width) || Number(inputWrapper.position.width) || screen.width || 80);
   const modelLimit = width < 72 ? 22 : 32;
   const formatLimit = width < 72 ? 12 : 18;
   const buildSummary = `{#1565c0-fg}{bold}Build{/bold}{/} {#777777-fg}·{/} {#2e7d32-fg}${truncateText(settings.model, modelLimit)}{/} {#6a1b9a-fg}${settings.provider}{/}`;
-  const detailSummary = `{#d84315-fg}${settings.thinking}{/} {#777777-fg}·{/} {#5d4037-fg}${settings.batchSize} agents{/} {#777777-fg}·{/} {#00838f-fg}${truncateText(settings.format, formatLimit)}{/}`;
+  const detailSummary = `{#d84315-fg}${settings.thinking}{/} {#777777-fg}·{/} {yellow-fg}${settings.batchSize} agents{/} {#777777-fg}·{/} {#00838f-fg}${truncateText(settings.format, formatLimit)}{/}`;
   const items = width < 58 ? [buildSummary] : [buildSummary, detailSummary];
 
-  statusBar.setContent(items.join('   '));
+  const leftText = items.join('   ');
+  const rightText = `{green-fg}${settings.outputDir}{/}`;
+  const leftLen = stripTags(leftText).length;
+  const rightLen = stripTags(rightText).length;
+  const innerWidth = width - 3; // Keep a 1-char buffer from the right border
+  const spacesLimit = innerWidth - leftLen - rightLen;
+
+  let content = leftText;
+  if (spacesLimit > 0) {
+    content += ' '.repeat(spacesLimit) + rightText;
+  } else {
+    content += '   ' + rightText;
+  }
+
+  statusBar.setContent(content);
   if (render) screen.render();
 }
 
