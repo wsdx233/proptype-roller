@@ -2,7 +2,7 @@ const blessed = require('neo-blessed');
 const screen = require('./screen');
 const { settings } = require('../config');
 const { openCommandPalette } = require('./modals');
-const { syncInputAfterChange, installStableEndCursor, isSubmitKey, getWrappedLineCount } = require('./input-utils');
+const { syncInputAfterChange, installStableEndCursor, isSubmitKey, getWrappedLineCount, installRichEditKeys } = require('./input-utils');
 
 const COLORS = {
   bg: '#0d0d0d',
@@ -274,181 +274,31 @@ function updateStatusBar(render = true) {
   if (render) screen.render();
 }
 
-function updateInputValueAndLayout(input, newVal, newCursorIndex) {
-  delete input._clines;
-  input.value = newVal;
-  input._cursorIndex = newCursorIndex;
-  layoutHomeView();
-  input.setValue(newVal);
-  syncInputAfterChange(input);
-  screen.render();
-}
-
-// Bind key events on textbox
 let startExecutionCallback = null;
-const basePromptListener = promptInput._listener;
-promptInput._listener = function handlePromptInput(ch, key) {
-  if (!key) key = {};
 
-  // 1. Submit checks
-  if (isSubmitKey(key)) {
-    if (startExecutionCallback) {
-      startExecutionCallback();
-    }
-    return;
-  }
-
-  // 2. Settings dialog shortcut
-  if (key.ctrl && key.name === 'p') {
-    openCommandPalette(updateStatusBar);
-    return;
-  }
-
-  // Initialize value safety
-  if (this.value === undefined || this.value === null) {
-    this.value = '';
-  }
-  if (this._cursorIndex === undefined || this._cursorIndex === null) {
-    this._cursorIndex = this.value.length;
-  }
-  this._cursorIndex = Math.max(0, Math.min(this.value.length, this._cursorIndex));
-
-  const val = this.value;
-  const cursor = this._cursorIndex;
-  const strWidth = typeof this.strWidth === 'function' ? this.strWidth.bind(this) : (s) => s.length;
-  const areaWidth = this._areaWidth || 60;
-
-  // 3. Command routes
-  if (key.name === 'left') {
-    if (key.ctrl) {
-      // Ctrl+Left: Word jump left
-      let i = cursor - 1;
-      while (i >= 0 && /\s/.test(val[i])) i--;
-      while (i >= 0 && !/\s/.test(val[i])) {
-        if (i > 0 && /\s/.test(val[i - 1])) break;
-        i--;
+// Bind key events on textbox via shared utility
+installRichEditKeys(promptInput, {
+  multiline: true,
+  onKeyPress(ch, key) {
+    // 1. Submit checks
+    if (isSubmitKey(key)) {
+      if (startExecutionCallback) {
+        startExecutionCallback();
       }
-      this._cursorIndex = Math.max(0, i);
-    } else {
-      // Left: 1 Char left
-      this._cursorIndex = Math.max(0, cursor - 1);
+      return true;
     }
-    syncInputAfterChange(this);
-    screen.render();
-    return;
-  }
 
-  if (key.name === 'right') {
-    if (key.ctrl) {
-      // Ctrl+Right: Word jump right
-      let i = cursor;
-      while (i < val.length && !/\s/.test(val[i])) i++;
-      while (i < val.length && /\s/.test(val[i])) i++;
-      this._cursorIndex = Math.min(val.length, i);
-    } else {
-      // Right: 1 Char right
-      this._cursorIndex = Math.min(val.length, cursor + 1);
+    // 2. Settings dialog shortcut
+    if (key.ctrl && key.name === 'p') {
+      openCommandPalette(updateStatusBar);
+      return true;
     }
-    syncInputAfterChange(this);
-    screen.render();
-    return;
-  }
-
-  if (key.name === 'up' || key.name === 'down') {
-    const { getPhysicalLines } = require('./input-utils');
-    const lines = getPhysicalLines(this, areaWidth);
-    let curRow = 0;
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].charStart <= cursor) {
-        curRow = i;
-      }
-    }
-    const curLineInfo = lines[curRow] || { text: '', charStart: 0 };
-    const colCharOffset = Math.max(0, cursor - curLineInfo.charStart);
-    const colOffset = strWidth(curLineInfo.text.slice(0, colCharOffset));
-
-    let targetRow = key.name === 'up' ? curRow - 1 : curRow + 1;
-    if (targetRow >= 0 && targetRow < lines.length) {
-      const targetLine = lines[targetRow];
-      let targetColCharOffset = 0;
-      let accWidth = 0;
-      while (targetColCharOffset < targetLine.text.length) {
-        const charW = strWidth(targetLine.text[targetColCharOffset]);
-        if (accWidth + charW > colOffset) break;
-        accWidth += charW;
-        targetColCharOffset++;
-      }
-      this._cursorIndex = targetLine.charStart + targetColCharOffset;
-      syncInputAfterChange(this);
-      screen.render();
-    }
-    return;
-  }
-
-  if (key.name === 'home') {
-    this._cursorIndex = 0;
-    syncInputAfterChange(this);
-    screen.render();
-    return;
-  }
-
-  if (key.name === 'end') {
-    this._cursorIndex = val.length;
-    syncInputAfterChange(this);
-    screen.render();
-    return;
-  }
-
-  if (key.name === 'backspace') {
-    if (cursor > 0) {
-      updateInputValueAndLayout(this, val.slice(0, cursor - 1) + val.slice(cursor), cursor - 1);
-    }
-    return;
-  }
-
-  if (key.name === 'delete') {
-    if (cursor < val.length) {
-      updateInputValueAndLayout(this, val.slice(0, cursor) + val.slice(cursor + 1), cursor);
-    }
-    return;
-  }
-
-  if (key.ctrl && key.name === 'w') {
-    // Ctrl+W: Delete word back
-    if (cursor > 0) {
-      let i = cursor - 1;
-      while (i >= 0 && /\s/.test(val[i])) i--;
-      while (i >= 0 && !/\s/.test(val[i])) i--;
-      const deleteStart = i + 1;
-      updateInputValueAndLayout(this, val.slice(0, deleteStart) + val.slice(cursor), deleteStart);
-    }
-    return;
-  }
-
-  // 4. Enter to insert newline
-  if (key.name === 'enter' || ch === '\n' || ch === '\r') {
-    updateInputValueAndLayout(this, val.slice(0, cursor) + '\n' + val.slice(cursor), cursor + 1);
-    return;
-  }
-
-  // 5. Printable characters
-  const isPrintable = ch && !key.ctrl && !key.meta && key.name !== 'escape';
-  if (isPrintable) {
-    updateInputValueAndLayout(this, val.slice(0, cursor) + ch + val.slice(cursor), cursor + ch.length);
-    return;
-  }
-
-  // Fallback for everything else
-  const oldValue = this.value;
-  const result = basePromptListener.call(this, ch, key);
-  if (oldValue !== this.value) {
+    return false;
+  },
+  onChange(newVal, newCursor) {
     layoutHomeView();
-    syncInputAfterChange(this);
   }
-  updatePlaceholder();
-  screen.render();
-  return result;
-};
+});
 
 screen.on('resize', () => {
   if (!homeView.hidden) {

@@ -1,7 +1,7 @@
 const blessed = require('neo-blessed');
 const screen = require('./screen');
 const { settings, updateSettings } = require('../config');
-const { syncInputAfterChange, installStableEndCursor, isSubmitKey } = require('./input-utils');
+const { syncInputAfterChange, installStableEndCursor, isSubmitKey, installRichEditKeys } = require('./input-utils');
 
 const HINT_STYLE = {
   fg: '#f2cc60',
@@ -137,45 +137,42 @@ function showTextInput(title, defaultValue, callback) {
   textbox.on('blur', textbox.__done);
   screen.render();
 
-  const originalListener = textbox._listener;
-  textbox._listener = function(ch, key) {
-    if (key.name === 'enter' || isSubmitKey(key)) {
-      this._done(null, this.value);
-      return;
-    }
-    if (key.name === 'escape') {
-      if (this.value !== defaultValue) {
-        showConfirmDialog(
-          'Unsaved Changes',
-          'Save changes before closing?',
-          (save) => {
-            if (save === true) {
-              this._done(null, this.value);
-            } else if (save === false) {
-              this._done(null, null);
-            } else {
-              textbox.focus();
-              textbox.readInput();
-              screen.render();
-            }
-          },
-          {
-            hint: 'Y save  ·  N discard  ·  Esc keep editing',
-            escapeValue: null
-          }
-        );
-      } else {
-        this._done(null, null);
+  installRichEditKeys(textbox, {
+    multiline: false,
+    onKeyPress(ch, key) {
+      if (key.name === 'enter' || isSubmitKey(key)) {
+        this._done(null, this.value);
+        return true;
       }
-      return;
+      if (key.name === 'escape') {
+        if (this.value !== defaultValue) {
+          showConfirmDialog(
+            'Unsaved Changes',
+            'Save changes before closing?',
+            (save) => {
+              if (save === true) {
+                this._done(null, this.value);
+              } else if (save === false) {
+                this._done(null, null);
+              } else {
+                textbox.focus();
+                textbox.readInput();
+                screen.render();
+              }
+            },
+            {
+              hint: 'Y save  ·  N discard  ·  Esc keep editing',
+              escapeValue: null
+            }
+          );
+        } else {
+          this._done(null, null);
+        }
+        return true;
+      }
+      return false;
     }
-    const oldValue = this.value;
-    const result = originalListener.call(this, ch, key);
-    if (oldValue !== this.value) {
-      syncInputAfterChange(this);
-    }
-    return result;
-  };
+  });
 
   textbox.on('submit', (value) => {
     cleanup();
