@@ -9,6 +9,9 @@ let activeProcesses = [];
 function killAllProcesses() {
   activeProcesses.forEach(proc => {
     try {
+      if (proc.statsInterval) {
+        clearInterval(proc.statsInterval);
+      }
       proc.kill('SIGINT');
     } catch (e) {}
   });
@@ -59,7 +62,7 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
       fs.mkdirSync(resolvedDir, { recursive: true });
     } catch (e) {
       onUpdateAgent(i, {
-        log: `\x1b[31mLimitations: Failed to create directory: ${e.message}\x1b[0m\n`,
+        logBlocks: [{ type: 'info', text: `Failed to create directory: ${e.message}`, status: 'error' }],
         status: 'failed',
         progress: 100
       });
@@ -86,18 +89,54 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
     }
 
     const proc = spawn(cmdName, spawnArgs, spawnOpts);
+    proc.agentId = i;
     activeProcesses.push(proc);
 
-    let currentMode = 'idle';
     let localProgress = 0;
-    let localLog = '';
     let localStatus = 'running';
-    const activeTools = {};
+    const logBlocks = [
+      { type: 'info', text: 'Initializing Agent ' + i + '...', status: 'info' }
+    ];
+    let filesRead = 0;
+    let filesWritten = 0;
 
-    const commitLogUpdate = (textData) => {
-      localLog += textData;
-      onUpdateAgent(i, { log: localLog });
+    const addInfoBlock = (text, status = 'info') => {
+      logBlocks.push({ type: 'info', text, status });
+      onUpdateAgent(i, { logBlocks });
     };
+
+    const addStderrBlock = (text) => {
+      const last = logBlocks[logBlocks.length - 1];
+      if (last && last.type === 'stderr') {
+        last.text += text;
+      } else {
+        logBlocks.push({ type: 'stderr', text });
+      }
+      onUpdateAgent(i, { logBlocks });
+    };
+
+    const appendDeltaBlock = (type, delta) => {
+      const last = logBlocks[logBlocks.length - 1];
+      if (last && last.type === type) {
+        last.text += delta;
+      } else {
+        logBlocks.push({ type, text: delta });
+      }
+      onUpdateAgent(i, { logBlocks });
+    };
+
+    const statsInterval = setInterval(() => {
+      if (proc.killed || proc.exitCode !== null) {
+        clearInterval(statsInterval);
+        return;
+      }
+      try {
+        proc.stdin.write(JSON.stringify({ type: 'get_session_stats' }) + '\n');
+      } catch (e) {
+        clearInterval(statsInterval);
+      }
+    }, 2000);
+    proc.statsInterval = statsInterval;
 
     const fullMsg = `Create a prototype project based on prompt: "${promptText}" in the output format "${settings.format}". Generate all necessary files directly in the current workspace directory. Make sure it is fully functional and ready to run.`;
 
@@ -119,13 +158,15 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
       if (event.type === 'response') {
         if (event.command === 'prompt' && !event.success) {
           localStatus = 'failed';
-          commitLogUpdate(`\x1b[31m[Error] Prompt rejected: ${event.error}\x1b[0m\n`);
+          addInfoBlock(`Prompt rejected: ${event.error}`, 'error');
           onUpdateAgent(i, { status: 'failed', progress: 100 });
           onFinishCheck();
+        } else if (event.command === 'get_session_stats' && event.success) {
+          onUpdateAgent(i, { sessionStats: event.data });
         }
       } else if (event.type === 'agent_start') {
         localProgress = Math.max(localProgress, 5);
-        commitLogUpdate(`\x1b[32m# Agent initialized and started...\x1b[0m\n`);
+        addInfoBlock('Agent initialized and started...', 'info');
         onUpdateAgent(i, { progress: localProgress });
       } else if (event.type === 'turn_start') {
         localProgress = Math.min(localProgress + 6, 80);
@@ -134,51 +175,54 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
         const delta = event.assistantMessageEvent;
         if (delta) {
           if (delta.type === 'thinking_delta') {
-            if (currentMode !== 'thinking') {
-              commitLogUpdate(`\x1b[90m\n[Thinking...]\n\x1b[0m`);
-              currentMode = 'thinking';
-            }
-            commitLogUpdate(`\x1b[90m${delta.delta}\x1b[0m`);
+            appendDeltaBlock('thinking', delta.delta);
           } else if (delta.type === 'text_delta') {
-            if (currentMode !== 'text') {
-              commitLogUpdate(`\x1b[0m\n[Output...]\n\x1b[0m`);
-              currentMode = 'text';
-            }
-            commitLogUpdate(delta.delta);
+            appendDeltaBlock('text', delta.delta);
           }
         }
       } else if (event.type === 'tool_execution_start') {
         const toolCallId = event.toolCallId;
-        activeTools[toolCallId] = {
-          name: event.toolName,
+        const newToolBlock = {
+          type: 'tool',
+          toolCallId,
+          toolName: event.toolName,
           args: event.args,
+          status: 'pending',
           output: ''
         };
+        logBlocks.push(newToolBlock);
         localProgress = Math.min(localProgress + 2, 90);
-        onUpdateAgent(i, { activeTools, progress: localProgress });
+        onUpdateAgent(i, { logBlocks, progress: localProgress });
       } else if (event.type === 'tool_execution_update') {
         const toolCallId = event.toolCallId;
-        if (activeTools[toolCallId]) {
-          const content = event.partialResult.content.map(c => c.text).join('');
-          activeTools[toolCallId].output = content;
-          onUpdateAgent(i, { activeTools });
+        const block = logBlocks.find(b => b.type === 'tool' && b.toolCallId === toolCallId);
+        if (block) {
+          block.output = event.partialResult.content.map(c => c.text).join('');
+          onUpdateAgent(i, { logBlocks });
         }
       } else if (event.type === 'tool_execution_end') {
         const toolCallId = event.toolCallId;
-        const tool = activeTools[toolCallId];
-        if (tool) {
-          const finalOutput = event.result.content.map(c => c.text).join('');
-          commitLogUpdate(`\x1b[36m⚙ Executed tool: ${tool.name} ${JSON.stringify(tool.args || {})}\x1b[0m\n`
-                      + (finalOutput ? finalOutput + '\n' : '')
-                      + (event.isError ? `\x1b[31m❌ Tool execution failed.\x1b[0m\n` : `\x1b[32m✔ Tool finished.\x1b[0m\n`));
-          delete activeTools[toolCallId];
-          localProgress = Math.min(localProgress + 6, 95);
-          onUpdateAgent(i, { activeTools, progress: localProgress });
+        const block = logBlocks.find(b => b.type === 'tool' && b.toolCallId === toolCallId);
+        if (block) {
+          block.status = event.isError ? 'error' : 'success';
+          block.output = event.result.content.map(c => c.text).join('');
+          
+          const toolName = block.toolName || '';
+          if (toolName.includes('read')) {
+            filesRead++;
+          } else if (toolName.includes('write') || toolName.includes('edit')) {
+            filesWritten++;
+          }
         }
+        localProgress = Math.min(localProgress + 6, 95);
+        onUpdateAgent(i, { logBlocks, progress: localProgress, filesRead, filesWritten });
       } else if (event.type === 'agent_end') {
         localProgress = 100;
         localStatus = 'done';
-        commitLogUpdate(`\x1b[32m\n# Prototype generation completed by agent!\x1b[0m\n`);
+        try {
+          proc.stdin.write(JSON.stringify({ type: 'get_session_stats' }) + '\n');
+        } catch (e) {}
+        addInfoBlock('Prototype generation completed by agent!', 'success');
         onUpdateAgent(i, { status: 'done', progress: 100 });
         onFinishCheck();
       }
@@ -186,18 +230,25 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
 
     const stderrDecoder = new StringDecoder('utf8');
     proc.stderr.on('data', (chunk) => {
-      commitLogUpdate(`\x1b[31m${stderrDecoder.write(chunk)}\x1b[0m`);
+      addStderrBlock(stderrDecoder.write(chunk));
     });
 
     proc.on('close', (code) => {
+      if (proc.statsInterval) {
+        clearInterval(proc.statsInterval);
+        delete proc.statsInterval;
+      }
+      try {
+        proc.stdin.write(JSON.stringify({ type: 'get_session_stats' }) + '\n');
+      } catch (e) {}
       if (localStatus !== 'failed' && localStatus !== 'done') {
         if (code === 0) {
           localStatus = 'done';
-          commitLogUpdate(`\x1b[32m\n# Build process finished successfully (code 0).\x1b[0m\n`);
+          addInfoBlock('Build process finished successfully (code 0).', 'success');
           onUpdateAgent(i, { status: 'done', progress: 100 });
         } else {
           localStatus = 'failed';
-          commitLogUpdate(`\x1b[31m\n# Build process failed (exit code: ${code}).\x1b[0m\n`);
+          addInfoBlock(`Build process failed (exit code: ${code}).`, 'error');
           onUpdateAgent(i, { status: 'failed', progress: 100 });
         }
       }
@@ -207,8 +258,12 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
     });
 
     proc.on('error', (err) => {
+      if (proc.statsInterval) {
+        clearInterval(proc.statsInterval);
+        delete proc.statsInterval;
+      }
       localStatus = 'failed';
-      commitLogUpdate(`\x1b[31m\n# Internal spawn error: ${err.message}\x1b[0m\n`);
+      addInfoBlock(`Internal spawn error: ${err.message}`, 'error');
       onUpdateAgent(i, { status: 'failed', progress: 100 });
       const idx = activeProcesses.indexOf(proc);
       if (idx !== -1) activeProcesses.splice(idx, 1);
@@ -217,7 +272,29 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
   }
 }
 
+function sendAgentMessage(agentId, message) {
+  const proc = activeProcesses.find(p => p.agentId === agentId);
+  if (!proc) return false;
+
+  const isRunning = (proc.exitCode === null && !proc.killed);
+  const cmd = {
+    type: 'prompt',
+    message: message
+  };
+  if (isRunning) {
+    cmd.streamingBehavior = 'steer';
+  }
+
+  try {
+    proc.stdin.write(JSON.stringify(cmd) + '\n');
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = {
   startCohortProcesses,
-  killAllProcesses
+  killAllProcesses,
+  sendAgentMessage
 };

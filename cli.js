@@ -84,16 +84,16 @@ function handleStartExecution() {
     );
 
     // Setup UI redraw intervals
-    timerInterval = setInterval(() => {
-      if (!cohortCompleted()) {
-        renderGlobalProgress();
-      }
-    }, 1000);
-
     renderInterval = setInterval(() => {
       updateAgentListUI();
+      updateTerminalView();
       renderGlobalProgress();
-    }, 250);
+      screen.render();
+      if (cohortCompleted()) {
+        clearInterval(renderInterval);
+        renderInterval = null;
+      }
+    }, 100);
   };
 
   if (hasConflict) {

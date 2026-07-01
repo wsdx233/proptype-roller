@@ -1,7 +1,9 @@
 const blessed = require('neo-blessed');
 const screen = require('./screen');
 const { settings, resolveDirPath } = require('../config');
-const { showConfirmDialog } = require('./modals');
+const { showConfirmDialog, showTextInput } = require('./modals');
+const agentRenderer = require('./agent-renderer');
+const { sendAgentMessage } = require('../engine/agent-runner');
 
 const spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
@@ -127,7 +129,7 @@ const centerFooter = blessed.box({
   right: 1,
   height: 1,
   tags: true,
-  content: ' {yellow-fg}PageUp/PageDown{/} scroll logs  |  {yellow-fg}Esc{/} go back / abort',
+  content: ' {yellow-fg}PageUp/PageDown{/} scroll  |  {yellow-fg}Ctrl+O{/} toggle details  |  {yellow-fg}Space{/} send message  |  {yellow-fg}Esc{/} go back / abort',
   style: {
     fg: '#808080'
   }
@@ -141,7 +143,7 @@ const rightPanel = blessed.box({
   width: '25%',
   height: '100%',
   border: { type: 'line' },
-  label: ' Cohort Status ',
+  label: ' Agent Metrics ',
   style: {
     border: { fg: '#3b78c2' },
     bg: '#1a1a1a'
@@ -164,14 +166,14 @@ blessed.box({
   left: 1,
   right: 1,
   height: 1,
-  content: 'Cohort Status Detail:',
+  content: 'Active Agent Details:',
   style: {
     fg: '#808080',
     bold: true
   }
 });
 
-const progressBarsBox = blessed.box({
+const metricsBox = blessed.box({
   parent: rightPanel,
   top: 9,
   left: 1,
@@ -181,7 +183,8 @@ const progressBarsBox = blessed.box({
   scrollable: true,
   alwaysScroll: true,
   scrollbar: {
-    ch: ' '
+    ch: ' ',
+    style: { bg: '#333333' }
   }
 });
 
@@ -192,6 +195,7 @@ let agentsData = [];
 let startTime = null;
 let cohortCompleted = false;
 let returnHomeCallback = null;
+let expandTools = false;
 
 function initCohortView(batchSize, returnCb) {
   activeAgentIndex = 0;
@@ -199,8 +203,9 @@ function initCohortView(batchSize, returnCb) {
   startTime = Date.now();
   cohortCompleted = false;
   returnHomeCallback = returnCb;
+  expandTools = false;
 
-  centerFooter.setContent(' {yellow-fg}PageUp/PageDown{/} scroll logs  |  {yellow-fg}Esc{/} go back / abort');
+  centerFooter.setContent(' {yellow-fg}PageUp/PageDown{/} scroll  |  {yellow-fg}Ctrl+O{/} toggle details  |  {yellow-fg}Space{/} send message  |  {yellow-fg}Esc{/} go back / abort');
 
   const listItems = [];
   for (let i = 1; i <= batchSize; i++) {
@@ -211,7 +216,13 @@ function initCohortView(batchSize, returnCb) {
       endTime: null,
       progress: 0,
       log: `\x1b[90m# Initializing Agent ${i}...\x1b[0m\n`,
-      activeTools: {}
+      activeTools: {},
+      logBlocks: [
+        { type: 'info', text: `Initializing Agent ${i}...`, status: 'info' }
+      ],
+      filesRead: 0,
+      filesWritten: 0,
+      sessionStats: null
     });
     listItems.push(` Agent ${i}  {yellow-fg}⠋ 00:00{/}`);
   }
@@ -273,41 +284,98 @@ function updateTerminalView() {
     ` Path: {blue-fg}${targetPath}{/blue-fg}`
   );
 
-  let fullLog = agent.log;
-  const activeToolsArr = Object.values(agent.activeTools);
-  if (activeToolsArr.length > 0) {
-    fullLog += '\n';
-    activeToolsArr.forEach(tool => {
-      fullLog += `\x1b[36m⚙ Running tool: ${tool.name} ${JSON.stringify(tool.args || {})}\x1b[0m\n`
-              + (tool.output ? tool.output + '\n' : '');
-    });
-  }
-
-  termBody.setContent(fullLog);
+  const width = (typeof termBody.width === 'number') ? termBody.width : 60;
+  const renderedLog = agentRenderer.renderAgentLogs(agent, width - 4, expandTools);
+  termBody.setContent(renderedLog);
   termBody.scroll(100000); // auto-scroll bottom
   screen.render();
 }
 
-function renderGlobalProgress() {
-  let completed = 0;
-  let lines = [];
-  const spinner = getSpinnerFrame();
+function formatNumber(num) {
+  if (num === undefined || num === null) return '0';
+  return Number(num).toLocaleString('en-US');
+}
 
-  agentsData.forEach((agent) => {
-    if (agent.status !== 'running') completed++;
+function formatCost(cost) {
+  if (cost === undefined || cost === null) return '$0.0000';
+  return `$${cost.toFixed(4)}`;
+}
 
-    let statusIcon = `{#f2cc60-fg}${spinner}{/}`;
-    let statusText = '{yellow-fg}Running{/}';
-    if (agent.status === 'done') {
-      statusIcon = '{#50c878-fg}✓{/}';
-      statusText = '{green-fg}Completed{/}';
-    } else if (agent.status === 'failed') {
-      statusIcon = '{#e74c3c-fg}✗{/}';
-      statusText = '{red-fg}Failed{/}';
+function getProgressBar(percent, length = 12) {
+  const filledLength = Math.max(0, Math.min(length, Math.round((percent / 100) * length)));
+  const emptyLength = Math.max(0, length - filledLength);
+  return '[' + '█'.repeat(filledLength) + '░'.repeat(emptyLength) + ']';
+}
+
+function renderAgentMetrics(agent) {
+  if (!agent) return '{bold}No Agent Selected{/bold}';
+
+  const durationStr = formatDuration(agent.startTime, agent.endTime);
+  let statusText = '{yellow-fg}Running{/}';
+  if (agent.status === 'done') statusText = '{green-fg}Completed{/}';
+  if (agent.status === 'failed') statusText = '{red-fg}Failed{/}';
+
+  const rCount = agent.filesRead || 0;
+  const wCount = agent.filesWritten || 0;
+
+  let tokenBlock = 'Total: {yellow-fg}0{/}\n';
+  let contextBlock = 'Usage: {yellow-fg}0%{/} ' + getProgressBar(0) + '\n';
+  let costBlock = 'Cost: {yellow-fg}$0.0000{/}\n';
+
+  if (agent.sessionStats) {
+    const stats = agent.sessionStats;
+    const tokens = stats.tokens || {};
+    const context = stats.contextUsage || {};
+    
+    const totalTokens = tokens.total || 0;
+    const inputTokens = tokens.input || 0;
+    const outputTokens = tokens.output || 0;
+    const cacheRead = tokens.cacheRead || 0;
+    const cacheWrite = tokens.cacheWrite || 0;
+
+    tokenBlock = 
+      `Total: {bold}${formatNumber(totalTokens)}{/bold}\n` +
+      `├─ Input: {#cccccc-fg}${formatNumber(inputTokens)}{/}\n` +
+      `├─ Output: {#cccccc-fg}${formatNumber(outputTokens)}{/}\n` +
+      `├─ Cache Read: {#808080-fg}${formatNumber(cacheRead)}{/}\n` +
+      `└─ Cache Write: {#808080-fg}${formatNumber(cacheWrite)}{/}\n`;
+
+    if (context && context.percent !== undefined && context.percent !== null) {
+      const pct = context.percent || 0;
+      const curTokens = context.tokens || 0;
+      const maxTokens = context.contextWindow || 0;
+      contextBlock = 
+        `Usage: {bold}${pct}%{/bold} ${getProgressBar(pct)}\n` +
+        `└─ ${formatNumber(curTokens)} / ${formatNumber(maxTokens)} tokens\n`;
     }
 
-    const durationStr = formatDuration(agent.startTime, agent.endTime);
-    lines.push(`${statusIcon} result_${agent.id}: ${statusText} (${durationStr})`);
+    if (stats.cost !== undefined) {
+      costBlock = `Cost: {bold}${formatCost(stats.cost)}{/bold}\n`;
+    }
+  }
+
+  return (
+    `{bold}Agent #${agent.id} Metrics{/bold}\n` +
+    `Status: ${statusText}\n` +
+    `Duration: ${durationStr}\n\n` +
+    
+    `{bold}File Operations{/bold}\n` +
+    `↓ Reads: {green-fg}${rCount}{/green-fg}\n` +
+    `↑ Writes/Edits: {cyan-fg}${wCount}{/cyan-fg}\n\n` +
+    
+    `{bold}Token Statistics{/bold}\n` +
+    tokenBlock + '\n' +
+    costBlock + '\n' +
+    
+    `{bold}Context Window{/bold}\n` +
+    contextBlock
+  );
+}
+
+function renderGlobalProgress() {
+  let completed = 0;
+  agentsData.forEach((agent) => {
+    if (agent.status !== 'running') completed++;
   });
   
   const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
@@ -330,14 +398,15 @@ function renderGlobalProgress() {
     `Elapsed: ${mins}:${secs}${timeSuffix}`
   );
 
-  progressBarsBox.setContent(lines.join('\n'));
+  const activeAgent = agentsData[activeAgentIndex];
+  metricsBox.setContent(renderAgentMetrics(activeAgent));
 }
 
 function checkCohortCompletion() {
   const finished = agentsData.every(agent => agent.status !== 'running');
   if (finished && !cohortCompleted) {
     cohortCompleted = true;
-    centerFooter.setContent(' {yellow-fg}PageUp/PageDown{/} scroll logs  |  {green-fg}{bold}Esc{/bold} directly return home{/}');
+    centerFooter.setContent(' {yellow-fg}PageUp/PageDown{/} scroll  |  {yellow-fg}Ctrl+O{/} toggle details  |  {yellow-fg}Space{/} send message  |  {green-fg}{bold}Esc{/bold} directly return home{/}');
     process.stdout.write('\x07');
     renderGlobalProgress();
   }
@@ -347,6 +416,7 @@ function checkCohortCompletion() {
 agentListWidget.on('select item', (item, index) => {
   activeAgentIndex = index;
   updateTerminalView();
+  renderGlobalProgress();
 });
 
 agentListWidget.on('cancel', () => {
@@ -364,9 +434,43 @@ screen.on('keypress', (ch, key) => {
     } else if (key.name === 'pagedown') {
       termBody.scroll(5);
       screen.render();
+    } else if (key.ctrl && key.name === 'o') {
+      expandTools = !expandTools;
+      updateTerminalView();
+      screen.render();
+    } else if (key.name === 'space') {
+      handlePromptNewMessage();
     }
   }
 });
+
+function handlePromptNewMessage() {
+  if (activeAgentIndex < 0 || activeAgentIndex >= agentsData.length) return;
+  const agent = agentsData[activeAgentIndex];
+
+  showTextInput(
+    ` Send Message to Agent #${agent.id} `,
+    '',
+    (text) => {
+      if (text && text.trim()) {
+        const messageText = text.trim();
+        const success = sendAgentMessage(agent.id, messageText);
+        if (success) {
+          if (!agent.logBlocks) {
+            agent.logBlocks = [];
+          }
+          agent.logBlocks.push({
+            type: 'user',
+            text: messageText
+          });
+          updateTerminalView();
+        } else {
+          showConfirmDialog('Error', 'Agent process has already exited or is unavailable.', () => {});
+        }
+      }
+    }
+  );
+}
 
 function handleEscapeGoBack() {
   if (cohortCompleted) {
