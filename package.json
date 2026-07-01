@@ -1,0 +1,15 @@
+{
+  "name": "protype-roller",
+  "version": "1.0.0",
+  "description": "Prototype Roller TUI tool using Pi RPC",
+  "main": "cli.js",
+  "bin": {
+    "ptroller": "./cli.js"
+  },
+  "dependencies": {
+    "neo-blessed": "^0.2.1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}
