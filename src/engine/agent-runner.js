@@ -201,6 +201,11 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
             appendDeltaBlock('text', delta.delta);
           }
         }
+      } else if (event.type === 'message_end') {
+        const msg = event.message;
+        if (msg && msg.role === 'assistant' && msg.stopReason === 'length') {
+          addInfoBlock('Warning: Max output token limit reached. Output may be incomplete.', 'error');
+        }
       } else if (event.type === 'tool_execution_start') {
         const toolCallId = event.toolCallId;
         const newToolBlock = {
@@ -245,6 +250,7 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
         } catch (e) {}
         addInfoBlock('Prototype generation completed by agent!', 'success');
         onUpdateAgent(i, { status: 'done', progress: 100 });
+        releaseSlot();
       }
     });
 
@@ -253,7 +259,7 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
       addStderrBlock(stderrDecoder.write(chunk));
     });
 
-    const handleProcessExit = () => {
+    proc.on('close', (code) => {
       if (proc.statsInterval) {
         clearInterval(proc.statsInterval);
         delete proc.statsInterval;
@@ -261,16 +267,6 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
       try {
         proc.stdin.write(JSON.stringify({ type: 'get_session_stats' }) + '\n');
       } catch (e) {}
-
-      const idx = activeProcesses.indexOf(proc);
-      if (idx !== -1) {
-        activeProcesses.splice(idx, 1);
-        activeCount--;
-        runNext();
-      }
-    };
-
-    proc.on('close', (code) => {
       if (localStatus !== 'failed' && localStatus !== 'done') {
         if (code === 0) {
           localStatus = 'done';
@@ -282,14 +278,22 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
           onUpdateAgent(i, { status: 'failed', progress: 100 });
         }
       }
-      handleProcessExit();
+      const idx = activeProcesses.indexOf(proc);
+      if (idx !== -1) activeProcesses.splice(idx, 1);
+      releaseSlot();
     });
 
     proc.on('error', (err) => {
+      if (proc.statsInterval) {
+        clearInterval(proc.statsInterval);
+        delete proc.statsInterval;
+      }
       localStatus = 'failed';
       addInfoBlock(`Internal spawn error: ${err.message}`, 'error');
       onUpdateAgent(i, { status: 'failed', progress: 100 });
-      handleProcessExit();
+      const idx = activeProcesses.indexOf(proc);
+      if (idx !== -1) activeProcesses.splice(idx, 1);
+      releaseSlot();
     });
   };
 
