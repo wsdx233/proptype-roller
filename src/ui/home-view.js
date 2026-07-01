@@ -65,7 +65,7 @@ const inputWrapper = blessed.box({
   width: '70%',
   height: 5,
   border: {
-    type: 'line'
+    type: 'double'
   },
   style: {
     bg: COLORS.panel,
@@ -119,15 +119,14 @@ const placeholderText = blessed.box({
 });
 
 // Separator between prompt and configuration status.
-const inputSeparator = blessed.line({
+const inputSeparator = blessed.box({
   parent: inputWrapper,
   top: 0,
-  left: 0,
-  right: 0,
-  orientation: 'horizontal',
-  hidden: true,
+  left: 1,
+  right: 1,
+  height: 1,
   style: {
-    fg: COLORS.panel,
+    fg: COLORS.accentBlue,
     bg: COLORS.panel
   }
 });
@@ -196,7 +195,7 @@ function layoutHomeView() {
   promptInput._areaWidth = inputAreaWidth;
   const inputLines = getWrappedLineCount(promptInput, inputAreaWidth);
   const displayLines = Math.max(2, Math.min(8, inputLines));
-  const inputHeight = displayLines + 3;
+  const inputHeight = displayLines + 5;
 
   const inputTop = compact
     ? clamp(Math.floor(screenHeight / 2) - 3, 3, Math.max(3, screenHeight - inputHeight - 5))
@@ -211,8 +210,10 @@ function layoutHomeView() {
   inputWrapper.position.width = inputWidth;
   inputWrapper.position.height = inputHeight;
 
-  inputArea.position.height = Math.max(1, inputHeight - 3);
-  inputSeparator.position.top = 0;
+  inputArea.position.height = Math.max(1, inputHeight - 5);
+  inputSeparator.position.top = displayLines + 1;
+  const sepWidth = inputWidth - 2;
+  inputSeparator.setContent('-'.repeat(sepWidth));
   statusBar.position.bottom = 0;
   placeholderText.position.height = 1;
 
