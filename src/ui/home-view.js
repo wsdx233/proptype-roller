@@ -233,6 +233,11 @@ promptInput.on('focus', () => {
   promptInput.style.fg = '#ffffff';
   inputWrapper.style.border.fg = COLORS.accentBlue;
   promptInput.readInput();
+  if (promptInput.__done) {
+    promptInput.removeListener('blur', promptInput.__done);
+  }
+  promptInput.__done = () => {}; // Prevent auto-cancellation on blur
+  promptInput.on('blur', promptInput.__done);
   updatePlaceholder();
   screen.render();
 });
@@ -291,6 +296,11 @@ installRichEditKeys(promptInput, {
     // 2. Settings dialog shortcut
     if (key.ctrl && key.name === 'p') {
       openCommandPalette(updateStatusBar);
+      return true;
+    }
+
+    // 3. Prevent escape from calling Textarea's default _done(null, null)
+    if (key.name === 'escape') {
       return true;
     }
     return false;
