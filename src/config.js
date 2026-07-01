@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   model: 'gemini-3.5-flash-low',
   thinking: 'off',
   batchSize: 10,
+  maxParallel: 5,
   outputDir: './results/result_{N}',
   format: 'React/TSX',
   promptText: ''

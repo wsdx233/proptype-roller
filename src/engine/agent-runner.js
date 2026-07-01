@@ -54,7 +54,25 @@ function attachJsonlReader(stream, onLine) {
 function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
   killAllProcesses(); // security reset
 
-  for (let i = 1; i <= settings.batchSize; i++) {
+  let activeCount = 0;
+  let nextAgentId = 1;
+  const maxParallel = settings.maxParallel || 5;
+
+  const runNext = () => {
+    if (nextAgentId > settings.batchSize && activeCount === 0) {
+      onFinishCheck();
+      return;
+    }
+
+    while (activeCount < maxParallel && nextAgentId <= settings.batchSize) {
+      const currentId = nextAgentId++;
+      spawnAgentProcess(currentId);
+    }
+  };
+
+  const spawnAgentProcess = (i) => {
+    activeCount++;
+
     const targetDir = resolveDirPath(settings.outputDir, i);
     const resolvedDir = path.resolve(process.cwd(), targetDir);
 
@@ -66,8 +84,9 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
         status: 'failed',
         progress: 100
       });
-      onFinishCheck();
-      continue;
+      activeCount--;
+      runNext();
+      return;
     }
 
     const cmdName = 'pi';
@@ -95,10 +114,13 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
     let localProgress = 0;
     let localStatus = 'running';
     const logBlocks = [
-      { type: 'info', text: 'Initializing Agent ' + i + '...', status: 'info' }
+      { type: 'info', text: 'Agent started...', status: 'info' }
     ];
     let filesRead = 0;
     let filesWritten = 0;
+
+    // Immediately update agent state to running when spawned
+    onUpdateAgent(i, { status: 'running', startTime: Date.now(), logBlocks });
 
     const addInfoBlock = (text, status = 'info') => {
       logBlocks.push({ type: 'info', text, status });
@@ -160,7 +182,6 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
           localStatus = 'failed';
           addInfoBlock(`Prompt rejected: ${event.error}`, 'error');
           onUpdateAgent(i, { status: 'failed', progress: 100 });
-          onFinishCheck();
         } else if (event.command === 'get_session_stats' && event.success) {
           onUpdateAgent(i, { sessionStats: event.data });
         }
@@ -224,7 +245,6 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
         } catch (e) {}
         addInfoBlock('Prototype generation completed by agent!', 'success');
         onUpdateAgent(i, { status: 'done', progress: 100 });
-        onFinishCheck();
       }
     });
 
@@ -233,7 +253,7 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
       addStderrBlock(stderrDecoder.write(chunk));
     });
 
-    proc.on('close', (code) => {
+    const handleProcessExit = () => {
       if (proc.statsInterval) {
         clearInterval(proc.statsInterval);
         delete proc.statsInterval;
@@ -241,6 +261,16 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
       try {
         proc.stdin.write(JSON.stringify({ type: 'get_session_stats' }) + '\n');
       } catch (e) {}
+
+      const idx = activeProcesses.indexOf(proc);
+      if (idx !== -1) {
+        activeProcesses.splice(idx, 1);
+        activeCount--;
+        runNext();
+      }
+    };
+
+    proc.on('close', (code) => {
       if (localStatus !== 'failed' && localStatus !== 'done') {
         if (code === 0) {
           localStatus = 'done';
@@ -252,24 +282,18 @@ function startCohortProcesses(promptText, onUpdateAgent, onFinishCheck) {
           onUpdateAgent(i, { status: 'failed', progress: 100 });
         }
       }
-      const idx = activeProcesses.indexOf(proc);
-      if (idx !== -1) activeProcesses.splice(idx, 1);
-      onFinishCheck();
+      handleProcessExit();
     });
 
     proc.on('error', (err) => {
-      if (proc.statsInterval) {
-        clearInterval(proc.statsInterval);
-        delete proc.statsInterval;
-      }
       localStatus = 'failed';
       addInfoBlock(`Internal spawn error: ${err.message}`, 'error');
       onUpdateAgent(i, { status: 'failed', progress: 100 });
-      const idx = activeProcesses.indexOf(proc);
-      if (idx !== -1) activeProcesses.splice(idx, 1);
-      onFinishCheck();
+      handleProcessExit();
     });
-  }
+  };
+
+  runNext();
 }
 
 function sendAgentMessage(agentId, message) {

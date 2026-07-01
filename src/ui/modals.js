@@ -268,7 +268,7 @@ function openCommandPalette(onUpdate) {
     top: 'center',
     left: 'center',
     width: 60,
-    height: 10,
+    height: 11,
     border: { type: 'line' },
     label: ' Commands ',
     style: {
@@ -282,6 +282,7 @@ function openCommandPalette(onUpdate) {
     `Set Model...           (${settings.model})`,
     `Set Thinking Level...  (${settings.thinking})`,
     `Set Batch Size (N)...  (${settings.batchSize})`,
+    `Set Max Parallel (P)... (${settings.maxParallel})`,
     `Set Output Dir...      (${settings.outputDir})`,
     `Set Output Format...   (${settings.format})`
   ];
@@ -291,7 +292,7 @@ function openCommandPalette(onUpdate) {
     top: 1,
     left: 2,
     width: 54,
-    height: 6,
+    height: 7,
     keys: true,
     mouse: true,
     items: getItems(),
@@ -306,7 +307,7 @@ function openCommandPalette(onUpdate) {
 
   blessed.box({
     parent: modal,
-    top: 7,
+    top: 8,
     left: 2,
     width: 54,
     height: 1,
@@ -408,6 +409,17 @@ function openCommandPalette(onUpdate) {
         returnToPalette();
       });
     } else if (index === 4) {
+      showTextInput('Enter Max Parallel (P)', String(settings.maxParallel), (value) => {
+        if (value !== null) {
+          const num = parseInt(value, 10);
+          if (!isNaN(num) && num > 0) {
+            updateSettings({ maxParallel: num });
+            onUpdate();
+          }
+        }
+        returnToPalette();
+      });
+    } else if (index === 5) {
       showTextInput('Enter Output Directory', settings.outputDir, (value) => {
         if (value !== null && value.trim() !== '') {
           updateSettings({ outputDir: value.trim() });
@@ -415,7 +427,7 @@ function openCommandPalette(onUpdate) {
         }
         returnToPalette();
       });
-    } else if (index === 5) {
+    } else if (index === 6) {
       const formatsList = [
         'React/TSX', 'HTML/CSS/JS', 'Vue/TS', 'Python/Flask', 'Node/Express', 'Enter custom format...'
       ];

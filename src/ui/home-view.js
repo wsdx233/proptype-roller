@@ -258,7 +258,7 @@ function updateStatusBar(render = true) {
   const modelLimit = width < 72 ? 22 : 32;
   const formatLimit = width < 72 ? 12 : 18;
   const buildSummary = `{#1565c0-fg}{bold}Build{/bold}{/} {#777777-fg}·{/} {#2e7d32-fg}${truncateText(settings.model, modelLimit)}{/} {#6a1b9a-fg}${settings.provider}{/}`;
-  const detailSummary = `{#d84315-fg}${settings.thinking}{/} {#777777-fg}·{/} {yellow-fg}${settings.batchSize} agents{/} {#777777-fg}·{/} {#00838f-fg}${truncateText(settings.format, formatLimit)}{/}`;
+  const detailSummary = `{#d84315-fg}${settings.thinking}{/} {#777777-fg}·{/} {yellow-fg}${settings.batchSize} agents (${settings.maxParallel} parallel){/} {#777777-fg}·{/} {#00838f-fg}${truncateText(settings.format, formatLimit)}{/}`;
   const items = width < 58 ? [buildSummary] : [buildSummary, detailSummary];
 
   const leftText = items.join('   ');

@@ -211,20 +211,20 @@ function initCohortView(batchSize, returnCb) {
   for (let i = 1; i <= batchSize; i++) {
     agentsData.push({
       id: i,
-      status: 'running',
+      status: 'queued',
       startTime: Date.now(),
       endTime: null,
       progress: 0,
-      log: `\x1b[90m# Initializing Agent ${i}...\x1b[0m\n`,
+      log: `\x1b[90m# Queued...\x1b[0m\n`,
       activeTools: {},
       logBlocks: [
-        { type: 'info', text: `Initializing Agent ${i}...`, status: 'info' }
+        { type: 'info', text: `Queued (waiting for slot)...`, status: 'info' }
       ],
       filesRead: 0,
       filesWritten: 0,
       sessionStats: null
     });
-    listItems.push(` Agent ${i}  {yellow-fg}⠋ 00:00{/}`);
+    listItems.push(` Agent ${i}  {#808080-fg}⏳ 00:00{/}`);
   }
 
   agentListWidget.setItems(listItems);
@@ -261,8 +261,11 @@ function updateAgentListUI() {
     } else if (agent.status === 'failed') {
       icon = '✗';
       style = '{red-fg}';
+    } else if (agent.status === 'queued') {
+      icon = '⏳';
+      style = '{#808080-fg}';
     }
-    const durationStr = formatDuration(agent.startTime, agent.endTime);
+    const durationStr = agent.status === 'queued' ? '00:00' : formatDuration(agent.startTime, agent.endTime);
     const label = ` Agent ${agent.id}  ${style}${icon} ${durationStr}{/}`;
     if (agentListWidget.items[index]) {
       agentListWidget.items[index].setContent(label);
@@ -375,7 +378,7 @@ function renderAgentMetrics(agent) {
 function renderGlobalProgress() {
   let completed = 0;
   agentsData.forEach((agent) => {
-    if (agent.status !== 'running') completed++;
+    if (agent.status === 'done' || agent.status === 'failed') completed++;
   });
   
   const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
@@ -403,7 +406,7 @@ function renderGlobalProgress() {
 }
 
 function checkCohortCompletion() {
-  const finished = agentsData.every(agent => agent.status !== 'running');
+  const finished = agentsData.every(agent => agent.status === 'done' || agent.status === 'failed');
   if (finished && !cohortCompleted) {
     cohortCompleted = true;
     centerFooter.setContent(' {yellow-fg}PageUp/PageDown{/} scroll  |  {yellow-fg}Ctrl+O{/} toggle details  |  {yellow-fg}Space{/} send message  |  {green-fg}{bold}Esc{/bold} directly return home{/}');
