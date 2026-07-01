@@ -13,7 +13,7 @@ if (process.platform === 'win32') {
 process.stdout.write('\x1b[1 q');
 
 const screen = require('./src/ui/screen');
-const { settings } = require('./src/config');
+const { settings, initSessionContext, clearSessionContext, checkDirectoryConflict } = require('./src/config');
 const { showConfirmDialog } = require('./src/ui/modals');
 const {
   homeView,
@@ -50,40 +50,67 @@ function handleStartExecution() {
     return;
   }
 
-  // Update promptText
-  settings.promptText = promptVal.trim();
+  // 1. Initialize context for output directories parsing
+  initSessionContext(settings.outputDir, settings.batchSize);
 
-  // Hide input screen
-  hideHomeView();
+  // 2. Check conflict
+  const hasConflict = checkDirectoryConflict(settings.outputDir, settings.batchSize);
 
-  // Load monitor screen (passes returnToHome as return callback)
-  initCohortView(settings.batchSize, handleReturnToHome);
+  const proceed = () => {
+    // Update promptText
+    settings.promptText = promptVal.trim();
 
-  // Trigger background agents run
-  startCohortProcesses(
-    settings.promptText,
-    // onUpdateAgent callback
-    (agentId, patch) => {
-      updateAgentState(agentId, patch);
-      updateTerminalView();
-    },
-    // onFinishCheck callback
-    () => {
-      checkCohortCompletion();
-    }
-  );
+    // Hide input screen
+    hideHomeView();
 
-  // Setup UI redraw intervals
-  timerInterval = setInterval(() => {
-    if (!cohortCompleted()) {
+    // Load monitor screen (passes returnToHome as return callback)
+    initCohortView(settings.batchSize, handleReturnToHome);
+
+    // Trigger background agents run
+    startCohortProcesses(
+      settings.promptText,
+      // onUpdateAgent callback
+      (agentId, patch) => {
+        updateAgentState(agentId, patch);
+        updateTerminalView();
+      },
+      // onFinishCheck callback
+      () => {
+        checkCohortCompletion();
+      }
+    );
+
+    // Setup UI redraw intervals
+    timerInterval = setInterval(() => {
+      if (!cohortCompleted()) {
+        renderGlobalProgress();
+      }
+    }, 1000);
+
+    renderInterval = setInterval(() => {
+      updateAgentListUI();
       renderGlobalProgress();
-    }
-  }, 1000);
+    }, 250);
+  };
 
-  renderInterval = setInterval(() => {
-    updateAgentListUI();
-    renderGlobalProgress();
-  }, 250);
+  if (hasConflict) {
+    showConfirmDialog(
+      'Overwrite Warning',
+      'One or more output directories are NOT empty.\nDo you want to continue?',
+      (confirmed) => {
+        if (confirmed) {
+          proceed();
+        } else {
+          // Reset session context on cancel so UI shows template variables
+          clearSessionContext();
+          promptInput.focus();
+          screen.render();
+        }
+      }
+    );
+  } else {
+    proceed();
+  }
 }
 
 // Clean up execution screen and go back home
@@ -93,6 +120,9 @@ function handleReturnToHome() {
   
   // Kill background subprocesses
   killAllProcesses();
+
+  // Reset session context so status bar shows templates again
+  clearSessionContext();
 
   // Switch View back
   execView.hide();

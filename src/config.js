@@ -48,17 +48,161 @@ function updateSettings(newSettings) {
   }
 }
 
+// Session context holds resolved variables for the active cohort run
+let currentSessionContext = null;
+
+function clearSessionContext() {
+  currentSessionContext = null;
+}
+
+function initSessionContext(template, batchSize) {
+  const now = new Date();
+  
+  const y = String(now.getFullYear());
+  const M = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const h = String(now.getHours()).padStart(2, '0');
+  const m = String(now.getMinutes()).padStart(2, '0');
+  const s = String(now.getSeconds()).padStart(2, '0');
+  
+  // Generate random string (A-Z, a-z, 0-9)
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let randomStr = '';
+  for (let i = 0; i < 6; i++) {
+    randomStr += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+
+  let startN = 1;
+
+  if (template.includes('{n}')) {
+    // 1. Semi-resolve time and random variables
+    const semiResolved = template
+      .replace(/{y}/g, y)
+      .replace(/{M}/g, M)
+      .replace(/{d}/g, d)
+      .replace(/{h}/g, h)
+      .replace(/{m}/g, m)
+      .replace(/{s}/g, s)
+      .replace(/{random}/g, randomStr);
+
+    // 2. Identify top segments with {n} (from left to right)
+    const normalized = path.normalize(semiResolved).replace(/\\/g, '/');
+    const segments = normalized.split('/');
+    let targetIdx = -1;
+    for (let i = 0; i < segments.length; i++) {
+      if (segments[i].includes('{n}')) {
+        targetIdx = i;
+        break;
+      }
+    }
+
+    if (targetIdx !== -1) {
+      const parentDir = targetIdx === 0 ? '.' : segments.slice(0, targetIdx).join('/');
+      const patternSegment = segments[targetIdx];
+
+      const regexEscaped = patternSegment.replace(/[-\/\\^$*+?.()|[\]{}]/g, (ch) => {
+        if (ch === '{' || ch === '}') return ch;
+        return '\\' + ch;
+      });
+
+      const regexStr = '^' + regexEscaped
+        .replace(/{n}/g, '(\\d+)')
+        .replace(/{i}/g, '\\d+')
+        .replace(/{N}/g, '\\d+') + '$';
+
+      const regex = new RegExp(regexStr);
+
+      try {
+        const resolvedParent = path.resolve(process.cwd(), parentDir);
+        if (fs.existsSync(resolvedParent)) {
+          const entries = fs.readdirSync(resolvedParent);
+          let maxVal = 0;
+          for (const entry of entries) {
+            const m = entry.match(regex);
+            if (m) {
+              const val = parseInt(m[1], 10);
+              if (!isNaN(val) && val > maxVal) {
+                maxVal = val;
+              }
+            }
+          }
+          startN = maxVal + 1;
+        }
+      } catch (err) {
+        // Fallback silently
+      }
+    }
+  }
+
+  currentSessionContext = {
+    y, M, d, h, m, s,
+    random: randomStr,
+    startN
+  };
+}
+
 function resolveDirPath(template, index) {
+  if (!currentSessionContext) {
+    // Prior to execution start, show the templates on the UI
+    let resolved = template;
+    if (!template.includes('{N}') && !template.includes('{i}') && !template.includes('{n}')) {
+      resolved = path.join(template, `result_{N}`);
+    }
+    return resolved;
+  }
+
+  const ctx = currentSessionContext;
   let resolved = template;
-  if (!template.includes('{N}') && !template.includes('{i}')) {
+  if (!template.includes('{N}') && !template.includes('{i}') && !template.includes('{n}')) {
     resolved = path.join(template, `result_{N}`);
   }
-  resolved = resolved.replace(/{N}/g, String(index)).replace(/{i}/g, String(index));
+
+  // Replace time & random variables
+  resolved = resolved
+    .replace(/{y}/g, ctx.y)
+    .replace(/{M}/g, ctx.M)
+    .replace(/{d}/g, ctx.d)
+    .replace(/{h}/g, ctx.h)
+    .replace(/{m}/g, ctx.m)
+    .replace(/{s}/g, ctx.s)
+    .replace(/{random}/g, ctx.random);
+
+  // Replace sequence numbers
+  resolved = resolved
+    .replace(/{N}/g, String(index))
+    .replace(/{i}/g, String(index))
+    .replace(/{n}/g, String(ctx.startN + index - 1));
+
   return resolved;
+}
+
+function checkDirectoryConflict(template, batchSize) {
+  for (let i = 1; i <= batchSize; i++) {
+    const dir = resolveDirPath(template, i);
+    const resolvedDir = path.resolve(process.cwd(), dir);
+    try {
+      if (fs.existsSync(resolvedDir)) {
+        const stat = fs.statSync(resolvedDir);
+        if (!stat.isDirectory()) {
+          return true; // Conflict: path is a file
+        }
+        const files = fs.readdirSync(resolvedDir);
+        if (files.length > 0) {
+          return true; // Conflict: directory is not empty
+        }
+      }
+    } catch (e) {
+      // Ignore reading issues
+    }
+  }
+  return false;
 }
 
 module.exports = {
   settings,
   updateSettings,
-  resolveDirPath
+  resolveDirPath,
+  initSessionContext,
+  clearSessionContext,
+  checkDirectoryConflict
 };
