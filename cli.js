@@ -13,7 +13,7 @@ if (process.platform === 'win32') {
 process.stdout.write('\x1b[1 q');
 
 const screen = require('./src/ui/screen');
-const { settings, initSessionContext, clearSessionContext, checkDirectoryConflict } = require('./src/config');
+const { settings, initSessionContext, clearSessionContext, commitSessionRun, checkDirectoryConflict } = require('./src/config');
 const { showConfirmDialog } = require('./src/ui/modals');
 const {
   homeView,
@@ -57,6 +57,9 @@ function handleStartExecution() {
   const hasConflict = checkDirectoryConflict(settings.outputDir, settings.batchSize);
 
   const proceed = () => {
+    // Commit the session cohort run increment
+    commitSessionRun();
+
     // Update promptText
     settings.promptText = promptVal.trim();
 
