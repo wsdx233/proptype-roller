@@ -260,6 +260,16 @@ function updateStatusBar(render = true) {
   if (render) screen.render();
 }
 
+function updateInputValueAndLayout(input, newVal, newCursorIndex) {
+  delete input._clines;
+  input.value = newVal;
+  input._cursorIndex = newCursorIndex;
+  layoutHomeView();
+  input.setValue(newVal);
+  syncInputAfterChange(input);
+  screen.render();
+}
+
 // Bind key events on textbox
 let startExecutionCallback = null;
 const basePromptListener = promptInput._listener;
@@ -377,21 +387,14 @@ promptInput._listener = function handlePromptInput(ch, key) {
 
   if (key.name === 'backspace') {
     if (cursor > 0) {
-      this.setValue(val.slice(0, cursor - 1) + val.slice(cursor));
-      this._cursorIndex = cursor - 1;
-      layoutHomeView();
-      syncInputAfterChange(this);
-      screen.render();
+      updateInputValueAndLayout(this, val.slice(0, cursor - 1) + val.slice(cursor), cursor - 1);
     }
     return;
   }
 
   if (key.name === 'delete') {
     if (cursor < val.length) {
-      this.setValue(val.slice(0, cursor) + val.slice(cursor + 1));
-      layoutHomeView();
-      syncInputAfterChange(this);
-      screen.render();
+      updateInputValueAndLayout(this, val.slice(0, cursor) + val.slice(cursor + 1), cursor);
     }
     return;
   }
@@ -403,33 +406,21 @@ promptInput._listener = function handlePromptInput(ch, key) {
       while (i >= 0 && /\s/.test(val[i])) i--;
       while (i >= 0 && !/\s/.test(val[i])) i--;
       const deleteStart = i + 1;
-      this.setValue(val.slice(0, deleteStart) + val.slice(cursor));
-      this._cursorIndex = deleteStart;
-      layoutHomeView();
-      syncInputAfterChange(this);
-      screen.render();
+      updateInputValueAndLayout(this, val.slice(0, deleteStart) + val.slice(cursor), deleteStart);
     }
     return;
   }
 
   // 4. Enter to insert newline
   if (key.name === 'enter' || ch === '\n' || ch === '\r') {
-    this.setValue(val.slice(0, cursor) + '\n' + val.slice(cursor));
-    this._cursorIndex = cursor + 1;
-    layoutHomeView();
-    syncInputAfterChange(this);
-    screen.render();
+    updateInputValueAndLayout(this, val.slice(0, cursor) + '\n' + val.slice(cursor), cursor + 1);
     return;
   }
 
   // 5. Printable characters
   const isPrintable = ch && !key.ctrl && !key.meta && key.name !== 'escape';
   if (isPrintable) {
-    this.setValue(val.slice(0, cursor) + ch + val.slice(cursor));
-    this._cursorIndex = cursor + ch.length;
-    layoutHomeView();
-    syncInputAfterChange(this);
-    screen.render();
+    updateInputValueAndLayout(this, val.slice(0, cursor) + ch + val.slice(cursor), cursor + ch.length);
     return;
   }
 
