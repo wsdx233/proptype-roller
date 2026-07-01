@@ -6,9 +6,9 @@ const { syncInputAfterChange, installStableEndCursor, isSubmitKey, getWrappedLin
 
 const COLORS = {
   bg: '#0d0d0d',
-  panel: '#e0e0e0',
-  inputBg: '#eaeaea',
-  border: '#333333',
+  panel: '#0d0d0d',
+  inputBg: '#0d0d0d',
+  border: '#555555',
   text: '#cccccc',
   muted: '#b0b0b0',
   accentBlue: '#3b78c2'
@@ -64,32 +64,26 @@ const inputWrapper = blessed.box({
   left: 'center',
   width: '70%',
   height: 5,
+  border: {
+    type: 'line'
+  },
   style: {
-    bg: COLORS.panel
+    bg: COLORS.panel,
+    border: {
+      fg: COLORS.border
+    }
   }
 });
 
-// Input area keeps the textarea and blue focus indicator together.
+// Input area inside the box border.
 const inputArea = blessed.box({
   parent: inputWrapper,
-  top: 1,
-  left: 3,
-  right: 2,
+  top: 0,
+  left: 1,
+  right: 1,
   height: 2,
   style: {
     bg: COLORS.inputBg
-  }
-});
-
-// Blue focus indicator
-const focusIndicator = blessed.box({
-  parent: inputWrapper,
-  top: 0,
-  left: 0,
-  width: 1,
-  height: '100%',
-  style: {
-    bg: COLORS.accentBlue
   }
 });
 
@@ -106,7 +100,7 @@ const promptInput = blessed.textarea({
   scrollable: true,
   style: {
     bg: COLORS.inputBg,
-    fg: '#111111'
+    fg: '#ffffff'
   }
 });
 
@@ -120,7 +114,7 @@ const placeholderText = blessed.box({
   tags: true,
   style: {
     bg: COLORS.inputBg,
-    fg: '#666666'
+    fg: '#aaaaaa'
   }
 });
 
@@ -141,16 +135,16 @@ const inputSeparator = blessed.line({
 // Status configuration bar inside promptBox
 const statusBar = blessed.box({
   parent: inputWrapper,
-  bottom: 1,
-  left: 3,
-  right: 2,
+  bottom: 0,
+  left: 1,
+  right: 1,
   height: 1,
   tags: true,
   content: '',
   wrap: false,
   style: {
     bg: COLORS.panel,
-    fg: '#444444'
+    fg: '#b0b0b0'
   }
 });
 
@@ -218,9 +212,8 @@ function layoutHomeView() {
   inputWrapper.position.height = inputHeight;
 
   inputArea.position.height = Math.max(1, inputHeight - 3);
-  focusIndicator.position.height = '100%';
   inputSeparator.position.top = 0;
-  statusBar.position.bottom = 1;
+  statusBar.position.bottom = 0;
   placeholderText.position.height = 1;
 
   shortcutsBar.position.width = inputWidth;
@@ -236,13 +229,15 @@ function layoutHomeView() {
 }
 
 promptInput.on('focus', () => {
-  promptInput.style.fg = '#111111';
+  promptInput.style.fg = '#ffffff';
+  inputWrapper.style.border.fg = COLORS.accentBlue;
   promptInput.readInput();
   updatePlaceholder();
   screen.render();
 });
 
 promptInput.on('blur', () => {
+  inputWrapper.style.border.fg = COLORS.border;
   updatePlaceholder();
   screen.render();
 });
