@@ -2,7 +2,7 @@ const blessed = require('neo-blessed');
 const screen = require('./screen');
 const { settings } = require('../config');
 const { openCommandPalette } = require('./modals');
-const { syncInputAfterChange, installStableEndCursor, isSubmitKey } = require('./input-utils');
+const { syncInputAfterChange, installStableEndCursor, isSubmitKey, getWrappedLineCount } = require('./input-utils');
 
 const COLORS = {
   bg: '#0d0d0d',
@@ -197,7 +197,12 @@ function layoutHomeView() {
   const compact = screenWidth < 86 || screenHeight < 22;
   const veryNarrow = screenWidth < 58;
   const inputWidth = clamp(screenWidth - 8, veryNarrow ? 36 : 64, 90);
-  const inputHeight = 5;
+
+  const inputAreaWidth = Math.max(10, inputWidth - 5);
+  const inputLines = getWrappedLineCount(promptInput, inputAreaWidth);
+  const displayLines = Math.max(2, Math.min(8, inputLines));
+  const inputHeight = displayLines + 3;
+
   const inputTop = compact
     ? clamp(Math.floor(screenHeight / 2) - 3, 3, Math.max(3, screenHeight - inputHeight - 5))
     : clamp(Math.floor(screenHeight / 2) - 1, 10, Math.max(10, screenHeight - inputHeight - 5));
@@ -246,8 +251,8 @@ function updateStatusBar(render = true) {
   const width = Math.max(30, Number(inputWrapper.width) || Number(inputWrapper.position.width) || screen.width || 80);
   const modelLimit = width < 72 ? 22 : 32;
   const formatLimit = width < 72 ? 12 : 18;
-  const buildSummary = `{#3b78c2-fg}Build{/} {#555555-fg}·{/} {#111111-fg}${truncateText(settings.model, modelLimit)}{/} {#555555-fg}${settings.provider}{/}`;
-  const detailSummary = `{#555555-fg}${settings.thinking} · ${settings.batchSize} agents · ${truncateText(settings.format, formatLimit)}{/}`;
+  const buildSummary = `{#1565c0-fg}{bold}Build{/bold}{/} {#777777-fg}·{/} {#2e7d32-fg}${truncateText(settings.model, modelLimit)}{/} {#6a1b9a-fg}${settings.provider}{/}`;
+  const detailSummary = `{#d84315-fg}${settings.thinking}{/} {#777777-fg}·{/} {#5d4037-fg}${settings.batchSize} agents{/} {#777777-fg}·{/} {#00838f-fg}${truncateText(settings.format, formatLimit)}{/}`;
   const items = width < 58 ? [buildSummary] : [buildSummary, detailSummary];
 
   statusBar.setContent(items.join('   '));
@@ -272,6 +277,7 @@ promptInput._listener = function handlePromptInput(ch, key) {
   const oldValue = this.value;
   const result = basePromptListener.call(this, ch, key);
   if (oldValue !== this.value) {
+    layoutHomeView();
     syncInputAfterChange(this);
   }
   updatePlaceholder();

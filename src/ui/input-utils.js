@@ -63,7 +63,31 @@ function syncInputAfterChange(input) {
 }
 
 function isSubmitKey(key) {
-  return Boolean(key && key.ctrl && (key.name === 'enter' || key.name === 's'));
+  if (!key) return false;
+  return Boolean(
+    (key.ctrl && key.name === 'enter') ||
+    (key.name === 'linefeed') ||
+    (key.ctrl && key.name === 's')
+  );
+}
+
+function getWrappedLineCount(input, width) {
+  if (!input) return 1;
+  if (Array.isArray(input._clines) && input._clines.length > 0) {
+    return input._clines.length;
+  }
+  const value = String(input.value || '');
+  if (!value) return 1;
+  const lines = value.split('\n');
+  let totalLines = 0;
+  // blessed textarea standard string width behavior
+  const strWidth = typeof input.strWidth === 'function' ? input.strWidth.bind(input) : (s) => s.length;
+  
+  for (const line of lines) {
+    const lineWidth = strWidth(line);
+    totalLines += Math.max(1, Math.ceil(lineWidth / width));
+  }
+  return Math.max(1, totalLines);
 }
 
 module.exports = {
@@ -71,5 +95,6 @@ module.exports = {
   syncInputAfterChange,
   installStableEndCursor,
   moveCursorToInputEnd,
-  isSubmitKey
+  isSubmitKey,
+  getWrappedLineCount
 };
